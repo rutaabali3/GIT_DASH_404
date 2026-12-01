@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import {
   Box,
   Typography,
@@ -42,11 +42,6 @@ export default function RepoGrid({ repos }: RepoGridProps) {
     });
     return Array.from(set).sort();
   }, [repos]);
-
-  // Reset to page 1 whenever filters change
-  useEffect(() => {
-    setPage(1);
-  }, [search, sortBy, hideArchived, hideForks, selectedLang]);
 
   // Filter and sort repos
   const filteredRepos = useMemo(() => {
@@ -96,7 +91,10 @@ export default function RepoGrid({ repos }: RepoGridProps) {
           size="small"
           placeholder="Filter repositories..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
           sx={{ minWidth: 280 }}
           slotProps={{
             input: {
@@ -116,7 +114,10 @@ export default function RepoGrid({ repos }: RepoGridProps) {
             clickable
             color={hideForks ? "primary" : "default"}
             variant={hideForks ? "filled" : "outlined"}
-            onClick={() => setHideForks(!hideForks)}
+            onClick={() => {
+              setHideForks(!hideForks);
+              setPage(1);
+            }}
             size="small"
           />
           <Chip
@@ -124,7 +125,10 @@ export default function RepoGrid({ repos }: RepoGridProps) {
             clickable
             color={hideArchived ? "primary" : "default"}
             variant={hideArchived ? "filled" : "outlined"}
-            onClick={() => setHideArchived(!hideArchived)}
+            onClick={() => {
+              setHideArchived(!hideArchived);
+              setPage(1);
+            }}
             size="small"
           />
 
@@ -132,7 +136,10 @@ export default function RepoGrid({ repos }: RepoGridProps) {
             <FormControl size="small" sx={{ minWidth: 120 }}>
               <Select
                 value={selectedLang || "all"}
-                onChange={(e) => setSelectedLang(e.target.value === "all" ? null : e.target.value)}
+                onChange={(e) => {
+                  setSelectedLang(e.target.value === "all" ? null : e.target.value);
+                  setPage(1);
+                }}
                 sx={{ height: 32, fontSize: "0.8rem" }}
               >
                 <MenuItem value="all">All Languages</MenuItem>
@@ -148,7 +155,10 @@ export default function RepoGrid({ repos }: RepoGridProps) {
           <FormControl size="small" sx={{ minWidth: 140 }}>
             <Select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              onChange={(e) => {
+                setSortBy(e.target.value as SortOption);
+                setPage(1);
+              }}
               sx={{ height: 32, fontSize: "0.8rem" }}
             >
               <MenuItem value="updated" sx={{ fontSize: "0.8rem" }}>

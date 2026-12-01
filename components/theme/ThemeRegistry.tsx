@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import { ThemeProvider as MuiThemeProvider, createTheme, CssBaseline } from "@mui/material";
 import createCache from "@emotion/cache";
 import { useServerInsertedHTML } from "next/navigation";
@@ -25,9 +25,35 @@ const ColorModeContext = createContext<ColorModeContextType>({
 
 export const useColorMode = () => useContext(ColorModeContext);
 
+const emptySubscribe = () => () => {};
+
+function subscribeSystemDark(callback: () => void) {
+  const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  mediaQuery.addEventListener("change", callback);
+  return () => mediaQuery.removeEventListener("change", callback);
+}
+
+function getSystemDarkSnapshot(): boolean {
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function getSavedModeSnapshot(): ThemeMode | null {
+  try {
+    return localStorage.getItem("gitdash-theme-mode") as ThemeMode | null;
+  } catch {
+    return null;
+  }
+}
+
 export default function ThemeRegistry({ children }: { children: React.ReactNode }) {
-  const [mode, setMode] = useState<ThemeMode>("dark");
-  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(true);
+  const [explicitMode, setExplicitMode] = useState<ThemeMode | null>(null);
+  const savedMode = useSyncExternalStore(emptySubscribe, getSavedModeSnapshot, () => null);
+  const systemPrefersDark = useSyncExternalStore(
+    subscribeSystemDark,
+    getSystemDarkSnapshot,
+    () => true
+  );
+  const mode: ThemeMode = explicitMode ?? savedMode ?? "dark";
 
   const [{ cache, flush }] = useState(() => {
     const cache = createCache({ key: "mui" });
@@ -69,21 +95,13 @@ export default function ThemeRegistry({ children }: { children: React.ReactNode 
     );
   });
 
-  useEffect(() => {
-    const saved = localStorage.getItem("gitdash-theme-mode") as ThemeMode | null;
-    if (saved) {
-      setMode(saved);
-    }
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    setSystemPrefersDark(mediaQuery.matches);
-    const handler = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
-    mediaQuery.addEventListener("change", handler);
-    return () => mediaQuery.removeEventListener("change", handler);
-  }, []);
-
   const handleSetMode = (newMode: ThemeMode) => {
-    setMode(newMode);
-    localStorage.setItem("gitdash-theme-mode", newMode);
+    setExplicitMode(newMode);
+    try {
+      localStorage.setItem("gitdash-theme-mode", newMode);
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   const toggleTheme = () => {

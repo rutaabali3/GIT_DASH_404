@@ -3,6 +3,7 @@ import { StaleCategory } from "./types";
 
 export function daysSince(dateString: string): number {
   const then = new Date(dateString).getTime();
+  if (Number.isNaN(then)) return 0;
   const now = Date.now();
   const diffMs = Math.max(0, now - then);
   return Math.floor(diffMs / (1000 * 60 * 60 * 24));

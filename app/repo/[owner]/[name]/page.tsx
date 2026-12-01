@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback, use, useMemo } from "react";
+import React, { useEffect, useState, useCallback, use, useMemo, useRef } from "react";
 import {
   Box,
   Tabs,
@@ -10,14 +10,14 @@ import {
   Typography,
   List,
   ListItem,
-  Chip,
+  Alert,
   Button,
 } from "@mui/material";
 import RepoHeader from "@/components/repo/RepoHeader";
 import PrList from "@/components/repo/PrList";
 import IssueList from "@/components/repo/IssueList";
 import CommitList from "@/components/repo/CommitList";
-import StaleBadge from "@/components/repo/StaleBadge";
+import StaleItemRow from "@/components/repo/StaleItemRow";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import CallMergeIcon from "@mui/icons-material/CallMerge";
 import AdjustIcon from "@mui/icons-material/Adjust";
@@ -46,50 +46,68 @@ export default function RepoDetailPage({ params, initialTab = 0 }: RepoPageProps
   const [prs, setPrs] = useState<PullRequest[]>([]);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [commits, setCommits] = useState<Commit[]>([]);
+  const [partialWarning, setPartialWarning] = useState<string | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
 
-  const loadRepoData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadRepoData = useCallback(async (signal?: AbortSignal) => {
+    const warnings: string[] = [];
 
     try {
-      const [repoRes, prsRes, issuesRes, commitsRes] = await Promise.all([
-        fetch(`/api/repo/${owner}/${name}`),
-        fetch(`/api/repo/${owner}/${name}/prs`),
-        fetch(`/api/repo/${owner}/${name}/issues`),
-        fetch(`/api/repo/${owner}/${name}/commits`),
-      ]);
+      const repoPromise = fetch(`/api/repo/${owner}/${name}`, { signal });
+      const prsPromise = fetch(`/api/repo/${owner}/${name}/prs`, { signal })
+        .then(async (res) => {
+          if (!res.ok) throw new Error("Failed");
+          setPrs(await res.json());
+        })
+        .catch((err) => {
+          if ((err as Error).name !== "AbortError") warnings.push("pull requests");
+        });
+      const issuesPromise = fetch(`/api/repo/${owner}/${name}/issues`, { signal })
+        .then(async (res) => {
+          if (!res.ok) throw new Error("Failed");
+          setIssues(await res.json());
+        })
+        .catch((err) => {
+          if ((err as Error).name !== "AbortError") warnings.push("issues");
+        });
+      const commitsPromise = fetch(`/api/repo/${owner}/${name}/commits`, { signal })
+        .then(async (res) => {
+          if (!res.ok) throw new Error("Failed");
+          setCommits(await res.json());
+        })
+        .catch((err) => {
+          if ((err as Error).name !== "AbortError") warnings.push("commits");
+        });
 
+      const repoRes = await repoPromise;
       if (!repoRes.ok) throw new Error("Failed to load repository details");
 
       const repoData = await repoRes.json();
-      const prsData = prsRes.ok ? await prsRes.json() : [];
-      const issuesData = issuesRes.ok ? await issuesRes.json() : [];
-      const commitsData = commitsRes.ok ? await commitsRes.json() : [];
-
+      setError(null);
       setRepo(repoData);
-      setPrs(prsData);
-      setIssues(issuesData);
-      setCommits(commitsData);
+      setLoading(false);
+
+      await Promise.allSettled([prsPromise, issuesPromise, commitsPromise]);
+      if (!signal?.aborted && warnings.length > 0) {
+        setPartialWarning(`Could not load ${warnings.join(", ")}.`);
+      }
     } catch (err: unknown) {
+      if ((err as Error).name === "AbortError") return;
       const e = err as Error;
       setError(e.message || "Failed to load repository data.");
-    } finally {
       setLoading(false);
     }
   }, [owner, name]);
 
   useEffect(() => {
-    loadRepoData();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    void Promise.resolve().then(() => loadRepoData(controller.signal));
+    return () => controller.abort();
   }, [loadRepoData]);
 
   const openPrCount = prs.filter((p) => p.state === "open").length;
   const openIssueCount = issues.filter((i) => i.state === "open").length;
-
-  // Recent 7-day commits
-  const recentCommits7Days = useMemo(() => {
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    return commits.filter((c) => new Date(c.date).getTime() >= sevenDaysAgo);
-  }, [commits]);
 
   // Stale items for this repo only
   const staleRepoItems = useMemo(() => {
@@ -181,8 +199,18 @@ export default function RepoDetailPage({ params, initialTab = 0 }: RepoPageProps
     return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 8);
   }, [commits, prs, issues]);
 
+  const handleRetry = () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setLoading(true);
+    setError(null);
+    setPartialWarning(null);
+    void loadRepoData(controller.signal);
+  };
+
   if (error) {
-    return <ErrorState message={error} onRetry={loadRepoData} />;
+    return <ErrorState message={error} onRetry={handleRetry} />;
   }
 
   if (loading || !repo) {
@@ -196,6 +224,12 @@ export default function RepoDetailPage({ params, initialTab = 0 }: RepoPageProps
   return (
     <Box>
       <RepoHeader repo={repo} />
+
+      {partialWarning && (
+        <Alert severity="warning" sx={{ mb: 3 }} onClose={() => setPartialWarning(null)}>
+          {partialWarning}
+        </Alert>
+      )}
 
       {/* Tabs */}
       <Box sx={{ borderBottom: 1, borderColor: "divider", mb: 3 }}>
@@ -274,44 +308,16 @@ export default function RepoDetailPage({ params, initialTab = 0 }: RepoPageProps
 
               <List disablePadding sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
                 {staleRepoItems.map((item) => (
-                  <ListItem
+                  <StaleItemRow
                     key={item.id}
-                    sx={{
-                      py: 1,
-                      px: 1.5,
-                      bgcolor: "background.paper",
-                      borderRadius: 2,
-                      border: "1px solid",
-                      borderColor: "divider",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 1.5,
-                    }}
-                  >
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, overflow: "hidden" }}>
-                      <Chip label={item.type} size="small" variant="outlined" sx={{ height: 20, fontSize: "0.68rem" }} />
-                      <Typography variant="caption" sx={{ fontWeight: 600, color: "text.secondary" }}>
-                        #{item.number}
-                      </Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        {item.title}
-                      </Typography>
-                    </Box>
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexShrink: 0 }}>
-                      <StaleBadge category={item.staleCategory} daysOpen={item.daysOpen} />
-                      <Button
-                        component="a"
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        size="small"
-                        endIcon={<OpenInNewIcon fontSize="small" />}
-                      >
-                        View
-                      </Button>
-                    </Box>
-                  </ListItem>
+                    id={item.id}
+                    number={item.number}
+                    title={item.title}
+                    type={item.type}
+                    daysOpen={item.daysOpen}
+                    staleCategory={item.staleCategory}
+                    url={item.url}
+                  />
                 ))}
               </List>
             </Card>

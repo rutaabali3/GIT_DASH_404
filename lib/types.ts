@@ -54,6 +54,17 @@ export interface ReposResponse {
 
 export type StaleCategory = "fresh" | "stale-30" | "stale-60" | "stale-90";
 
+export interface StaleItem {
+  id: string;
+  repo: string;
+  number: number;
+  title: string;
+  type: "PR" | "Issue";
+  daysOpen: number;
+  staleCategory: StaleCategory;
+  url: string;
+}
+
 export interface Label {
   name: string;
   color: string;

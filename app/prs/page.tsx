@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { Box, Typography, Button } from "@mui/material";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import PrList from "@/components/repo/PrList";
@@ -13,30 +13,45 @@ export default function PullRequestsPage() {
   const [error, setError] = useState<string | null>(null);
   const [prs, setPrs] = useState<PullRequest[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
 
-  const fetchPrs = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const fetchPrs = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch("/api/prs?state=all");
+      const res = await fetch("/api/prs?state=all", { signal });
       if (!res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         throw new Error(data.error || "Failed to fetch pull requests");
       }
       const data = await res.json();
+      setError(null);
       setPrs(data.prs || []);
       setTotal(data.total ?? (data.prs?.length || 0));
     } catch (err: unknown) {
+      if ((err as Error).name === "AbortError") return;
       const e = err as Error;
       setError(e.message || "Failed to load pull requests");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchPrs();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    void Promise.resolve().then(() => fetchPrs(controller.signal));
+    return () => controller.abort();
   }, [fetchPrs]);
+
+  const handleRefresh = () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setLoading(true);
+    setError(null);
+    void fetchPrs(controller.signal);
+  };
 
   return (
     <Box>
@@ -78,7 +93,7 @@ export default function PullRequestsPage() {
         <Button
           variant="outlined"
           startIcon={<RefreshIcon />}
-          onClick={fetchPrs}
+          onClick={handleRefresh}
           disabled={loading}
           size="small"
         >
@@ -87,7 +102,7 @@ export default function PullRequestsPage() {
       </Box>
 
       {error ? (
-        <ErrorState message={error} onRetry={fetchPrs} />
+        <ErrorState message={error} onRetry={handleRefresh} />
       ) : loading ? (
         <ListSkeleton count={6} />
       ) : (

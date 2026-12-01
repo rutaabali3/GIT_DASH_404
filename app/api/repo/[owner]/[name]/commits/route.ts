@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { getOctokit } from "@/lib/github";
+import {
+  getOctokit,
+  isValidGitHubSlug,
+  getCacheHeaders,
+  handleGitHubApiError,
+} from "@/lib/github";
 import { getCached, CACHE_TIMES } from "@/lib/cache";
 import { Commit } from "@/lib/types";
-
-export const revalidate = 120;
 
 export async function GET(
   request: Request,
@@ -11,14 +14,18 @@ export async function GET(
 ) {
   try {
     const { owner, name } = await params;
+    if (!isValidGitHubSlug(owner) || !isValidGitHubSlug(name)) {
+      return NextResponse.json({ error: "Invalid repository owner or name" }, { status: 400 });
+    }
+
     const octokit = getOctokit();
     const cacheKey = `commits:${owner}/${name}`;
 
-    const commits = await getCached(cacheKey, CACHE_TIMES.COMMITS, async () => {
+    const commits: Commit[] = await getCached(cacheKey, CACHE_TIMES.COMMITS, async () => {
       const { data: commitsData } = await octokit.rest.repos.listCommits({
         owner,
         repo: name,
-        per_page: 30,
+        per_page: 50,
       });
 
       return commitsData.map((c) => ({
@@ -32,12 +39,8 @@ export async function GET(
       }));
     });
 
-    return NextResponse.json(commits);
+    return NextResponse.json(commits, { headers: getCacheHeaders(CACHE_TIMES.COMMITS) });
   } catch (error: unknown) {
-    const err = error as { message?: string; status?: number };
-    return NextResponse.json(
-      { error: err.message || "Failed to fetch commits" },
-      { status: err.status || 500 }
-    );
+    return handleGitHubApiError(error, "Failed to fetch commits");
   }
 }

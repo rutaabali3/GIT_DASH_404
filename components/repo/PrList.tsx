@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import {
   Box,
   Typography,
@@ -39,10 +39,13 @@ export default function PrList({ prs }: PrListProps) {
   const [sortBy, setSortBy] = useState<SortOption>("updated");
   const [page, setPage] = useState(1);
 
-  // Reset page when filter or sort changes
-  useEffect(() => {
-    setPage(1);
-  }, [filter, sortBy]);
+  const stateCounts = useMemo(() => {
+    const counts = { open: 0, merged: 0, closed: 0 };
+    for (const pr of prs) {
+      counts[pr.state]++;
+    }
+    return counts;
+  }, [prs]);
 
   const filteredPrs = useMemo(() => {
     return prs
@@ -87,25 +90,37 @@ export default function PrList({ prs }: PrListProps) {
         <ButtonGroup size="small" variant="outlined">
           <Button
             variant={filter === "open" ? "contained" : "outlined"}
-            onClick={() => setFilter("open")}
+            onClick={() => {
+              setFilter("open");
+              setPage(1);
+            }}
           >
-            Open ({prs.filter((p) => p.state === "open").length})
+            Open ({stateCounts.open})
           </Button>
           <Button
             variant={filter === "merged" ? "contained" : "outlined"}
-            onClick={() => setFilter("merged")}
+            onClick={() => {
+              setFilter("merged");
+              setPage(1);
+            }}
           >
-            Merged ({prs.filter((p) => p.state === "merged").length})
+            Merged ({stateCounts.merged})
           </Button>
           <Button
             variant={filter === "closed" ? "contained" : "outlined"}
-            onClick={() => setFilter("closed")}
+            onClick={() => {
+              setFilter("closed");
+              setPage(1);
+            }}
           >
-            Closed ({prs.filter((p) => p.state === "closed").length})
+            Closed ({stateCounts.closed})
           </Button>
           <Button
             variant={filter === "all" ? "contained" : "outlined"}
-            onClick={() => setFilter("all")}
+            onClick={() => {
+              setFilter("all");
+              setPage(1);
+            }}
           >
             All ({prs.length})
           </Button>
@@ -114,7 +129,10 @@ export default function PrList({ prs }: PrListProps) {
         <FormControl size="small" sx={{ minWidth: 140 }}>
           <Select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
+            onChange={(e) => {
+              setSortBy(e.target.value as SortOption);
+              setPage(1);
+            }}
             sx={{ height: 32, fontSize: "0.8rem" }}
           >
             <MenuItem value="updated">Recently Updated</MenuItem>

@@ -13,7 +13,6 @@ import StarBorderRoundedIcon from "@mui/icons-material/StarBorderRounded";
 import AltRouteIcon from "@mui/icons-material/AltRoute";
 import AdjustIcon from "@mui/icons-material/Adjust";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
-import WarningAmberRoundedIcon from "@mui/icons-material/WarningAmberRounded";
 import Link from "next/link";
 import { RepoSummary } from "@/lib/types";
 import { timeAgo, formatNumber } from "@/lib/utils";

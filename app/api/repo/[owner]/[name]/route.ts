@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { getOctokit } from "@/lib/github";
+import {
+  getOctokit,
+  isValidGitHubSlug,
+  mapRepoSummary,
+  getCacheHeaders,
+  handleGitHubApiError,
+} from "@/lib/github";
 import { getCached, CACHE_TIMES } from "@/lib/cache";
-import { RepoSummary } from "@/lib/types";
-
-export const revalidate = 30;
 
 export async function GET(
   request: Request,
@@ -11,6 +14,10 @@ export async function GET(
 ) {
   try {
     const { owner, name } = await params;
+    if (!isValidGitHubSlug(owner) || !isValidGitHubSlug(name)) {
+      return NextResponse.json({ error: "Invalid repository owner or name" }, { status: 400 });
+    }
+
     const octokit = getOctokit();
     const cacheKey = `repo:${owner}/${name}`;
 
@@ -19,31 +26,11 @@ export async function GET(
         owner,
         repo: name,
       });
-
-      return {
-        owner: r.owner.login,
-        name: r.name,
-        fullName: r.full_name,
-        description: r.description || null,
-        language: r.language || null,
-        stars: r.stargazers_count,
-        forks: r.forks_count,
-        openIssues: r.open_issues_count,
-        isPrivate: r.private,
-        isFork: r.fork,
-        isArchived: r.archived,
-        updatedAt: r.updated_at,
-        pushedAt: r.pushed_at,
-        url: r.html_url,
-      } as RepoSummary;
+      return mapRepoSummary(r);
     });
 
-    return NextResponse.json(repo);
+    return NextResponse.json(repo, { headers: getCacheHeaders(CACHE_TIMES.REPO_STATS) });
   } catch (error: unknown) {
-    const err = error as { message?: string; status?: number };
-    return NextResponse.json(
-      { error: err.message || "Failed to fetch repository" },
-      { status: err.status || 500 }
-    );
+    return handleGitHubApiError(error, "Failed to fetch repository");
   }
 }

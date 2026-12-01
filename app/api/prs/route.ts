@@ -1,19 +1,32 @@
 import { NextResponse } from "next/server";
-import { getOctokit } from "@/lib/github";
+import {
+  getOctokit,
+  getAuthenticatedUser,
+  mapGitHubLabels,
+  getCacheHeaders,
+  handleGitHubApiError,
+} from "@/lib/github";
 import { categorizeStale, daysSince } from "@/lib/stale";
 import { getCached, CACHE_TIMES } from "@/lib/cache";
-import { PullRequest, Label } from "@/lib/types";
+import { PullRequest } from "@/lib/types";
 
-export const revalidate = 30;
+const VALID_PR_STATES = new Set(["open", "closed", "all"]);
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const state = searchParams.get("state") || "open"; // 'open' | 'closed' | 'all'
+    const state = searchParams.get("state") || "open";
+    if (!VALID_PR_STATES.has(state)) {
+      return NextResponse.json(
+        { error: "Invalid state parameter. Must be 'open', 'closed', or 'all'." },
+        { status: 400 }
+      );
+    }
+
     const octokit = getOctokit();
 
-    // Fetch authenticated user info
-    const { data: user } = await octokit.rest.users.getAuthenticated();
+    // Fetch cached authenticated user info
+    const user = await getAuthenticatedUser();
     const username = user.login;
 
     const cacheKey = `prs:${username}:${state}`;
@@ -31,12 +44,6 @@ export async function GET(request: Request) {
       });
 
       const prs: PullRequest[] = searchResults.items.map((item) => {
-        const labels: Label[] = (item.labels || []).map((l) => ({
-          name: l.name || "",
-          color: l.color || "cccccc",
-          description: l.description || null,
-        }));
-
         const isMerged = !!item.pull_request?.merged_at;
         const prState = isMerged ? "merged" : (item.state as "open" | "closed");
         const createdAt = item.created_at;
@@ -55,7 +62,7 @@ export async function GET(request: Request) {
           updatedAt: item.updated_at,
           closedAt: item.closed_at,
           mergedAt: item.pull_request?.merged_at || null,
-          labels,
+          labels: mapGitHubLabels(item.labels),
           staleCategory: categorizeStale(createdAt, item.state),
           daysOpen: daysSince(createdAt),
           comments: item.comments || 0,
@@ -70,12 +77,8 @@ export async function GET(request: Request) {
       };
     });
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, { headers: getCacheHeaders(CACHE_TIMES.PRS) });
   } catch (error: unknown) {
-    const err = error as { message?: string; status?: number };
-    return NextResponse.json(
-      { error: err.message || "Failed to fetch user pull requests" },
-      { status: err.status || 500 }
-    );
+    return handleGitHubApiError(error, "Failed to fetch user pull requests");
   }
 }

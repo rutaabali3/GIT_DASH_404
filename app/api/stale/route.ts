@@ -1,28 +1,20 @@
 import { NextResponse } from "next/server";
-import { getOctokit } from "@/lib/github";
+import {
+  getOctokit,
+  getAuthenticatedUser,
+  getCacheHeaders,
+  handleGitHubApiError,
+} from "@/lib/github";
 import { categorizeStale, daysSince } from "@/lib/stale";
 import { getCached, CACHE_TIMES } from "@/lib/cache";
-import { StaleCategory } from "@/lib/types";
-
-export const revalidate = 60;
-
-export interface StaleApiResponseItem {
-  id: string;
-  repo: string;
-  number: number;
-  title: string;
-  type: "PR" | "Issue";
-  daysOpen: number;
-  staleCategory: StaleCategory;
-  url: string;
-}
+import { StaleItem } from "@/lib/types";
 
 export async function GET() {
   try {
     const octokit = getOctokit();
 
-    // Authenticated user
-    const { data: user } = await octokit.rest.users.getAuthenticated();
+    // Cached authenticated user
+    const user = await getAuthenticatedUser();
     const username = user.login;
 
     const cacheKey = `stale:${username}`;
@@ -39,17 +31,17 @@ export async function GET() {
           q: `type:pr user:${username} state:open created:<=${date30DaysAgo}`,
           sort: "created",
           order: "asc",
-          per_page: 50,
+          per_page: 100,
         }),
         octokit.rest.search.issuesAndPullRequests({
           q: `type:issue user:${username} state:open created:<=${date30DaysAgo}`,
           sort: "created",
           order: "asc",
-          per_page: 50,
+          per_page: 100,
         }),
       ]);
 
-      const items: StaleApiResponseItem[] = [];
+      const items: StaleItem[] = [];
       const repoStaleCountMap: Record<string, { stale30: number; stale60: number; stale90: number }> = {};
 
       const processItem = (item: typeof prsRes.data.items[0], type: "PR" | "Issue") => {
@@ -90,12 +82,8 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json(staleResult);
+    return NextResponse.json(staleResult, { headers: getCacheHeaders(CACHE_TIMES.STALE) });
   } catch (error: unknown) {
-    const err = error as { message?: string; status?: number };
-    return NextResponse.json(
-      { error: err.message || "Failed to fetch stale items" },
-      { status: err.status || 500 }
-    );
+    return handleGitHubApiError(error, "Failed to fetch stale items");
   }
 }

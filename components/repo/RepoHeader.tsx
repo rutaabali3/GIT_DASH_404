@@ -5,7 +5,7 @@ import { Box, Typography, Button, Chip } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import GitHubIcon from "@mui/icons-material/GitHub";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { RepoSummary } from "@/lib/types";
 
 interface RepoHeaderProps {
@@ -13,22 +13,13 @@ interface RepoHeaderProps {
 }
 
 export default function RepoHeader({ repo }: RepoHeaderProps) {
-  const router = useRouter();
-
-  const handleBack = () => {
-    if (window.history.length > 1) {
-      router.back();
-    } else {
-      router.push("/");
-    }
-  };
-
   return (
     <Box sx={{ mb: 3 }}>
       {/* Back button */}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
         <Button
-          onClick={handleBack}
+          component={Link}
+          href="/"
           startIcon={<ArrowBackIcon />}
           size="small"
           sx={{ textTransform: "none", color: "text.secondary" }}

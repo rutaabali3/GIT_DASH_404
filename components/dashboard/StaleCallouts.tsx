@@ -8,29 +8,15 @@ import {
   Collapse,
   IconButton,
   List,
-  ListItem,
   Chip,
   Button,
-  Divider,
 } from "@mui/material";
 import WarningAmberRoundedIcon from "@mui/icons-material/WarningAmberRounded";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
 import FolderSpecialOutlinedIcon from "@mui/icons-material/FolderSpecialOutlined";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import StaleBadge from "../repo/StaleBadge";
-import { StaleCategory } from "@/lib/types";
-
-export interface StaleItem {
-  id: string;
-  repo: string;
-  number: number;
-  title: string;
-  type: "PR" | "Issue";
-  daysOpen: number;
-  staleCategory: StaleCategory;
-  url: string;
-}
+import StaleItemRow from "../repo/StaleItemRow";
+import { StaleItem } from "@/lib/types";
 
 interface StaleCalloutsProps {
   items: StaleItem[];
@@ -40,27 +26,33 @@ export default function StaleCallouts({ items }: StaleCalloutsProps) {
   const [expanded, setExpanded] = useState(true);
   const [showAll, setShowAll] = useState(false);
 
-  // Group stale items by repository
-  const groupedByRepo = useMemo(() => {
+  // Group stale items by repository and tally severity counts in one pass
+  const { groupedByRepo, count90, count60, count30 } = useMemo(() => {
     const map = new Map<string, StaleItem[]>();
+    let c90 = 0;
+    let c60 = 0;
+    let c30 = 0;
+
     for (const item of items) {
+      if (item.staleCategory === "stale-90") c90++;
+      else if (item.staleCategory === "stale-60") c60++;
+      else if (item.staleCategory === "stale-30") c30++;
+
       const list = map.get(item.repo) || [];
       list.push(item);
       map.set(item.repo, list);
     }
-    return Array.from(map.entries()).sort((a, b) => {
-      // Sort repos by max days open
+
+    const grouped = Array.from(map.entries()).sort((a, b) => {
       const maxA = Math.max(...a[1].map((i) => i.daysOpen));
       const maxB = Math.max(...b[1].map((i) => i.daysOpen));
       return maxB - maxA;
     });
+
+    return { groupedByRepo: grouped, count90: c90, count60: c60, count30: c30 };
   }, [items]);
 
   if (!items || items.length === 0) return null;
-
-  const count90 = items.filter((i) => i.staleCategory === "stale-90").length;
-  const count60 = items.filter((i) => i.staleCategory === "stale-60").length;
-  const count30 = items.filter((i) => i.staleCategory === "stale-30").length;
 
   const displayedGroups = showAll ? groupedByRepo : groupedByRepo.slice(0, 4);
 
@@ -144,59 +136,16 @@ export default function StaleCallouts({ items }: StaleCalloutsProps) {
 
               <List disablePadding sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
                 {repoItems.map((item) => (
-                  <ListItem
+                  <StaleItemRow
                     key={item.id}
-                    sx={{
-                      py: 1,
-                      px: 1.5,
-                      bgcolor: "background.paper",
-                      borderRadius: 2,
-                      border: "1px solid",
-                      borderColor: "divider",
-                      display: "flex",
-                      flexDirection: { xs: "column", sm: "row" },
-                      alignItems: { xs: "flex-start", sm: "center" },
-                      gap: 1,
-                    }}
-                  >
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexGrow: 1, overflow: "hidden" }}>
-                      <Chip
-                        label={item.type}
-                        size="small"
-                        variant="outlined"
-                        sx={{ height: 20, fontSize: "0.68rem", fontWeight: 600 }}
-                      />
-                      <Typography variant="caption" sx={{ fontWeight: 600, color: "text.secondary" }}>
-                        #{item.number}
-                      </Typography>
-                      <Typography
-                        variant="body2"
-                        sx={{
-                          fontWeight: 600,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {item.title}
-                      </Typography>
-                    </Box>
-
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, alignSelf: { xs: "flex-end", sm: "center" } }}>
-                      <StaleBadge category={item.staleCategory} daysOpen={item.daysOpen} />
-                      <Button
-                        component="a"
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        size="small"
-                        endIcon={<OpenInNewIcon fontSize="small" />}
-                        sx={{ minWidth: "auto", px: 1 }}
-                      >
-                        View
-                      </Button>
-                    </Box>
-                  </ListItem>
+                    id={item.id}
+                    number={item.number}
+                    title={item.title}
+                    type={item.type}
+                    daysOpen={item.daysOpen}
+                    staleCategory={item.staleCategory}
+                    url={item.url}
+                  />
                 ))}
               </List>
             </Box>

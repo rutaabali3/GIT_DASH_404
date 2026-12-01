@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import {
   Box,
   Typography,
@@ -38,10 +38,13 @@ export default function IssueList({ issues }: IssueListProps) {
   const [sortBy, setSortBy] = useState<SortOption>("updated");
   const [page, setPage] = useState(1);
 
-  // Reset page when filter or sort changes
-  useEffect(() => {
-    setPage(1);
-  }, [filter, sortBy]);
+  const stateCounts = useMemo(() => {
+    const counts = { open: 0, closed: 0 };
+    for (const issue of issues) {
+      counts[issue.state]++;
+    }
+    return counts;
+  }, [issues]);
 
   const filteredIssues = useMemo(() => {
     return issues
@@ -80,19 +83,28 @@ export default function IssueList({ issues }: IssueListProps) {
         <ButtonGroup size="small" variant="outlined">
           <Button
             variant={filter === "open" ? "contained" : "outlined"}
-            onClick={() => setFilter("open")}
+            onClick={() => {
+              setFilter("open");
+              setPage(1);
+            }}
           >
-            Open ({issues.filter((i) => i.state === "open").length})
+            Open ({stateCounts.open})
           </Button>
           <Button
             variant={filter === "closed" ? "contained" : "outlined"}
-            onClick={() => setFilter("closed")}
+            onClick={() => {
+              setFilter("closed");
+              setPage(1);
+            }}
           >
-            Closed ({issues.filter((i) => i.state === "closed").length})
+            Closed ({stateCounts.closed})
           </Button>
           <Button
             variant={filter === "all" ? "contained" : "outlined"}
-            onClick={() => setFilter("all")}
+            onClick={() => {
+              setFilter("all");
+              setPage(1);
+            }}
           >
             All ({issues.length})
           </Button>
@@ -101,7 +113,10 @@ export default function IssueList({ issues }: IssueListProps) {
         <FormControl size="small" sx={{ minWidth: 140 }}>
           <Select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
+            onChange={(e) => {
+              setSortBy(e.target.value as SortOption);
+              setPage(1);
+            }}
             sx={{ height: 32, fontSize: "0.8rem" }}
           >
             <MenuItem value="updated">Recently Updated</MenuItem>

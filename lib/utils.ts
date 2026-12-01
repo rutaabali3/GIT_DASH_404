@@ -11,7 +11,10 @@ export function formatNumber(num: number): string {
 }
 
 export function timeAgo(dateString: string): string {
-  const seconds = Math.floor((Date.now() - new Date(dateString).getTime()) / 1000);
+  const timestamp = new Date(dateString).getTime();
+  if (Number.isNaN(timestamp)) return "unknown";
+
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
 
   if (seconds < 60) return "just now";
   const minutes = Math.floor(seconds / 60);

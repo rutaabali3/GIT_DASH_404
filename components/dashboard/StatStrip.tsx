@@ -26,37 +26,31 @@ export default function StatStrip({ stats }: StatStripProps) {
       label: "Repositories",
       value: stats.totalRepos,
       icon: <FolderSpecialOutlinedIcon sx={{ color: "primary.main", fontSize: 24 }} />,
-      color: "primary.main",
     },
     {
       label: "Stars",
       value: stats.totalStars,
       icon: <StarBorderRoundedIcon sx={{ color: "#E3B341", fontSize: 24 }} />,
-      color: "#E3B341",
     },
     {
       label: "Open PRs",
       value: stats.totalOpenPRs,
       icon: <AltRouteIcon sx={{ color: "#0969DA", fontSize: 24 }} />,
-      color: "#0969DA",
     },
     {
-      label: "Open Issues",
+      label: "Open Issues & PRs",
       value: stats.totalOpenIssues,
       icon: <AdjustIcon sx={{ color: "error.main", fontSize: 24 }} />,
-      color: "error.main",
     },
     {
       label: "Forks",
       value: stats.totalForks,
-      icon: <FolderSpecialOutlinedIcon sx={{ color: "secondary.main", fontSize: 24 }} />,
-      color: "secondary.main",
+      icon: <AltRouteIcon sx={{ color: "secondary.main", fontSize: 24 }} />,
     },
     {
       label: "Followers",
       value: stats.followers,
       icon: <PeopleIcon sx={{ color: "#8957E5", fontSize: 24 }} />,
-      color: "#8957E5",
     },
   ];
 

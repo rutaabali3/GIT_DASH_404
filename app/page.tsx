@@ -1,146 +1,196 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
-import { Box, Typography, Button } from "@mui/material";
+import React, { useEffect, useState, useCallback, useRef, useSyncExternalStore } from "react";
+import { Box, Typography, Button, Alert } from "@mui/material";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import StatStrip from "@/components/dashboard/StatStrip";
 import RepoGrid from "@/components/dashboard/RepoGrid";
-import StaleCallouts, { StaleItem } from "@/components/dashboard/StaleCallouts";
+import StaleCallouts from "@/components/dashboard/StaleCallouts";
 import { StatStripSkeleton, RepoGridSkeleton } from "@/components/shared/LoadingSkeleton";
 import ErrorState from "@/components/shared/ErrorState";
-import { ReposResponse, UserProfile, RepoSummary } from "@/lib/types";
+import { ReposResponse, UserProfile, RepoSummary, StaleItem } from "@/lib/types";
 
 const LOCAL_STORAGE_REPOS_KEY = "gitdash_cached_repos_v1";
 
+interface CachedDashboard {
+  reposData?: ReposResponse | null;
+  profile?: Partial<UserProfile> | null;
+  openPRs?: number;
+  staleItems?: StaleItem[];
+}
+
+const emptySubscribe = () => () => {};
+let cachedSnapshotStr: string | null = null;
+let cachedSnapshotObj: CachedDashboard | null = null;
+
+function getClientCachedSnapshot(): CachedDashboard | null {
+  try {
+    const raw = localStorage.getItem(LOCAL_STORAGE_REPOS_KEY);
+    if (!raw) return null;
+    if (raw !== cachedSnapshotStr) {
+      cachedSnapshotStr = raw;
+      cachedSnapshotObj = JSON.parse(raw) as CachedDashboard;
+    }
+    return cachedSnapshotObj;
+  } catch {
+    return null;
+  }
+}
+
+function getServerSnapshot(): CachedDashboard | null {
+  return null;
+}
+
 export default function DashboardPage() {
+  const cached = useSyncExternalStore(emptySubscribe, getClientCachedSnapshot, getServerSnapshot);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [partialWarning, setPartialWarning] = useState<string | null>(null);
   const [reposData, setReposData] = useState<ReposResponse | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [openPRs, setOpenPRs] = useState(0);
-  const [staleItems, setStaleItems] = useState<StaleItem[]>([]);
+  const [openPRs, setOpenPRs] = useState<number | null>(null);
+  const [staleItems, setStaleItems] = useState<StaleItem[] | null>(null);
 
-  // 1. Instant local cache hydration: show previous data in 0 milliseconds
-  useEffect(() => {
-    try {
-      const cached = localStorage.getItem(LOCAL_STORAGE_REPOS_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (parsed.reposData) {
-          setReposData(parsed.reposData);
-          setLoading(false); // Instantly display the grid!
+  const activeControllerRef = useRef<AbortController | null>(null);
+
+  const loadData = useCallback(async (signal?: AbortSignal) => {
+    const warnings: string[] = [];
+
+    // Fire all 3 dashboard requests in parallel
+    const reposPromise = fetch("/api/repos", { signal });
+
+    let nextOpenPRs: number | undefined;
+    const prsPromise = fetch("/api/prs?state=open", { signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Failed to load open PRs");
+        const prsData = await res.json();
+        const count = prsData.total ?? (prsData.prs?.length || 0);
+        nextOpenPRs = count;
+        setOpenPRs(count);
+      })
+      .catch((err) => {
+        if ((err as Error).name !== "AbortError") {
+          warnings.push("open PR counts");
         }
-        if (parsed.profile) setProfile(parsed.profile);
-        if (parsed.openPRs) setOpenPRs(parsed.openPRs);
-        if (parsed.staleItems) setStaleItems(parsed.staleItems);
-      }
-    } catch {
-      // Ignore cache parse error
-    }
-  }, []);
+      });
 
-  const loadData = useCallback(async () => {
-    setError(null);
+    let latestStaleMap: Record<string, { stale30: number; stale60: number; stale90: number }> | null = null;
+    let nextStaleItems: StaleItem[] | undefined;
+    const stalePromise = fetch("/api/stale", { signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Failed to load stale items");
+        const staleData = await res.json();
+        const items: StaleItem[] = staleData.items || [];
+        const staleMap: Record<string, { stale30: number; stale60: number; stale90: number }> =
+          staleData.repoStaleMap || {};
+        latestStaleMap = staleMap;
+        nextStaleItems = items;
 
-    // Step A: Load Repositories and User info immediately (fastest path: ~300-400ms)
+        setStaleItems(items);
+        setReposData((curr) => {
+          if (!curr) return curr;
+          return {
+            ...curr,
+            repos: curr.repos.map((r) => ({
+              ...r,
+              staleCount: staleMap[r.fullName],
+            })),
+          };
+        });
+      })
+      .catch((err) => {
+        if ((err as Error).name !== "AbortError") {
+          warnings.push("stale items");
+        }
+      });
+
     try {
-      const reposRes = await fetch("/api/repos");
+      const reposRes = await reposPromise;
       if (!reposRes.ok) {
-        const data = await reposRes.json();
+        const data = await reposRes.json().catch(() => ({}));
         throw new Error(data.error || "Failed to load repositories");
       }
       const reposJson: ReposResponse = await reposRes.json();
 
+      const annotatedRepos: ReposResponse = {
+        ...reposJson,
+        repos: reposJson.repos.map((r) => ({
+          ...r,
+          staleCount: latestStaleMap?.[r.fullName],
+        })),
+      };
+
+      setError(null);
       setReposData((prev) => {
-        // Preserve any previously loaded staleCount badges
         const prevStaleMap = new Map<string, RepoSummary["staleCount"]>();
         prev?.repos.forEach((r) => {
           if (r.staleCount) prevStaleMap.set(r.fullName, r.staleCount);
         });
 
         return {
-          ...reposJson,
-          repos: reposJson.repos.map((r) => ({
+          ...annotatedRepos,
+          repos: annotatedRepos.repos.map((r) => ({
             ...r,
-            staleCount: prevStaleMap.get(r.fullName),
+            staleCount: r.staleCount ?? prevStaleMap.get(r.fullName),
           })),
         };
       });
 
-      if (reposJson.user) {
-        setProfile({
-          username: reposJson.user.username,
-          name: reposJson.user.name,
-          avatarUrl: reposJson.user.avatarUrl,
-          bio: "",
-          publicRepos: reposJson.stats.totalRepos,
-          totalStars: reposJson.stats.totalStars,
-          followers: reposJson.user.followers,
-          following: 0,
-          openIssues: reposJson.stats.totalOpenIssues,
-          openPRs: 0,
-          profileUrl: `https://github.com/${reposJson.user.username}`,
-        });
+      const nextProfile: UserProfile | null = reposJson.user
+        ? {
+            username: reposJson.user.username,
+            name: reposJson.user.name,
+            avatarUrl: reposJson.user.avatarUrl,
+            bio: "",
+            publicRepos: reposJson.stats.totalRepos,
+            totalStars: reposJson.stats.totalStars,
+            followers: reposJson.user.followers,
+            following: 0,
+            openIssues: reposJson.stats.totalOpenIssues,
+            openPRs: 0,
+            profileUrl: `https://github.com/${reposJson.user.username}`,
+          }
+        : null;
+
+      if (nextProfile) {
+        setProfile(nextProfile);
       }
 
-      // Repositories are now ready and rendered! Stop skeleton loading immediately
+      await Promise.allSettled([prsPromise, stalePromise]);
+      if (signal?.aborted) return;
+
+      setPartialWarning(
+        warnings.length > 0 ? `Some metrics could not be loaded (${warnings.join(", ")}).` : null
+      );
       setLoading(false);
 
-      // Save to local cache for instant future loads
+      // Persist complete snapshot to localStorage in a single write
+      const finalRepos: ReposResponse = latestStaleMap
+        ? {
+            ...reposJson,
+            repos: reposJson.repos.map((r) => ({
+              ...r,
+              staleCount: latestStaleMap?.[r.fullName],
+            })),
+          }
+        : annotatedRepos;
+
       try {
         localStorage.setItem(
           LOCAL_STORAGE_REPOS_KEY,
           JSON.stringify({
-            reposData: reposJson,
-            profile: reposJson.user ? {
-              username: reposJson.user.username,
-              name: reposJson.user.name,
-              avatarUrl: reposJson.user.avatarUrl,
-              followers: reposJson.user.followers,
-            } : null,
+            reposData: finalRepos,
+            profile: nextProfile,
+            openPRs: nextOpenPRs ?? 0,
+            staleItems: nextStaleItems ?? [],
           })
         );
       } catch {
         // Ignore storage quota
       }
-
-      // Step B: Asynchronously stream in Open PRs count in background
-      fetch("/api/prs?state=open")
-        .then((res) => (res.ok ? res.json() : null))
-        .then((prsData) => {
-          if (prsData) {
-            const count = prsData.total ?? (prsData.prs?.length || 0);
-            setOpenPRs(count);
-          }
-        })
-        .catch(() => {});
-
-      // Step C: Asynchronously stream in Stale Items and status dots in background
-      fetch("/api/stale")
-        .then((res) => (res.ok ? res.json() : null))
-        .then((staleData) => {
-          if (staleData) {
-            const items = staleData.items || [];
-            const staleMap: Record<string, { stale30: number; stale60: number; stale90: number }> =
-              staleData.repoStaleMap || {};
-
-            setStaleItems(items);
-
-            // Dynamically annotate repos with their stale indicator dots
-            setReposData((curr) => {
-              if (!curr) return curr;
-              return {
-                ...curr,
-                repos: curr.repos.map((r) => ({
-                  ...r,
-                  staleCount: staleMap[r.fullName],
-                })),
-              };
-            });
-          }
-        })
-        .catch(() => {});
     } catch (err: unknown) {
+      if ((err as Error).name === "AbortError") return;
       const e = err as Error;
       setError(e.message || "An unexpected error occurred.");
       setLoading(false);
@@ -148,8 +198,26 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    loadData();
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
+    void Promise.resolve().then(() => loadData(controller.signal));
+    return () => controller.abort();
   }, [loadData]);
+
+  const handleRefresh = () => {
+    activeControllerRef.current?.abort();
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
+    setLoading(true);
+    setError(null);
+    setPartialWarning(null);
+    void loadData(controller.signal);
+  };
+
+  const displayReposData = reposData ?? cached?.reposData ?? null;
+  const displayProfile = profile ?? (cached?.profile as UserProfile | null) ?? null;
+  const displayOpenPRs = openPRs ?? cached?.openPRs ?? 0;
+  const displayStaleItems = staleItems ?? cached?.staleItems ?? [];
 
   return (
     <Box>
@@ -169,52 +237,57 @@ export default function DashboardPage() {
             Overview
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            {profile ? `Welcome back, ${profile.name || profile.username}` : "Your GitHub command center"}
+            {displayProfile
+              ? `Welcome back, ${displayProfile.name || displayProfile.username}`
+              : "Your GitHub command center"}
           </Typography>
         </Box>
 
         <Button
           variant="outlined"
           startIcon={<RefreshIcon />}
-          onClick={() => {
-            setLoading(true);
-            loadData();
-          }}
-          disabled={loading}
+          onClick={handleRefresh}
+          disabled={loading && !displayReposData}
           size="small"
         >
           Refresh
         </Button>
       </Box>
 
+      {partialWarning && (
+        <Alert severity="warning" sx={{ mb: 3 }} onClose={() => setPartialWarning(null)}>
+          {partialWarning}
+        </Alert>
+      )}
+
       {/* Main Content */}
-      {error ? (
-        <ErrorState message={error} onRetry={loadData} />
-      ) : loading && !reposData ? (
+      {error && !displayReposData ? (
+        <ErrorState message={error} onRetry={handleRefresh} />
+      ) : loading && !displayReposData ? (
         <>
           <StatStripSkeleton />
           <RepoGridSkeleton />
         </>
       ) : (
         <>
-          {reposData && (
+          {displayReposData && (
             <StatStrip
               stats={{
-                totalRepos: reposData.stats.totalRepos,
-                totalStars: reposData.stats.totalStars,
-                totalOpenIssues: reposData.stats.totalOpenIssues,
-                totalOpenPRs: openPRs,
-                totalForks: reposData.stats.totalForks,
-                followers: profile?.followers || 0,
+                totalRepos: displayReposData.stats.totalRepos,
+                totalStars: displayReposData.stats.totalStars,
+                totalOpenIssues: displayReposData.stats.totalOpenIssues,
+                totalOpenPRs: displayOpenPRs,
+                totalForks: displayReposData.stats.totalForks,
+                followers: displayProfile?.followers || 0,
               }}
             />
           )}
 
-          {/* Stale Alert Callouts: streams in smoothly once ready */}
-          <StaleCallouts items={staleItems} />
+          {/* Stale Alert Callouts */}
+          <StaleCallouts items={displayStaleItems} />
 
-          {/* Repositories Grid: rendered immediately */}
-          {reposData && <RepoGrid repos={reposData.repos} />}
+          {/* Repositories Grid */}
+          {displayReposData && <RepoGrid repos={displayReposData.repos} />}
         </>
       )}
     </Box>
